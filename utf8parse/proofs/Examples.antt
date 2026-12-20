@@ -1,0 +1,84 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The definitions at real bytes. AnTT computes each side.
+
+from Prim.Native.Nat use ℕ
+from Rattle.utf8parse.specs use Fit, Neither, Outcome, after, fit, judge, run, step
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- ---- Characters
+
+euro : run [] [ 0xe2, 0x82, 0xac ] ≡ ([], [ some 0x20ac ])
+euro = refl
+
+-- `é`, `!` and a smiling face
+text : run [] [ 0xc3, 0xa9, 0x21, 0xf0, 0x9f, 0x98, 0x80 ] ≡ ([], [ some 0xe9, some 0x21, some 0x1_f600 ])
+text = refl
+
+-- The first and the last character of each length
+lengths : run []
+      [
+        0x00, 0x7f, 0xc2, 0x80, 0xdf, 0xbf, 0xe0, 0xa0, 0x80, 0xef, 0xbf, 0xbf, 0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f,
+        0xbf, 0xbf
+      ]
+    ≡ ([],
+      [
+        some 0, some 0x7f, some 0x80, some 0x7ff, some 0x800, some 0xffff, some 0x1_0000, some 0x10_ffff
+      ])
+lengths = refl
+
+-- Nothing is said of a character that isn't finished.
+unfinished : run [] [ 0x41, 0xe2, 0x82 ] ≡ ([ 0xe2, 0x82 ], [ some 0x41 ])
+unfinished = refl
+
+-- ---- Mistakes
+
+-- `C0 80` is a longer form of 0, `ED A0 80` a surrogate, and `F4 90 80 80` is above 10FFFF.
+overlong : run [] [ 0xc0, 0x80 ] ≡ ([], [ none, none ])
+overlong = refl
+
+surrogate : run [] [ 0xed, 0xa0, 0x80 ] ≡ ([], [ none, none ])
+surrogate = refl
+
+too_large : run [] [ 0xf4, 0x90, 0x80, 0x80 ] ≡ ([], [ none, none, none ])
+too_large = refl
+
+-- The byte that can't go on a character is lost with it. Here that is an `A`, and then an escape, so that a
+-- terminal shows `[A` in place of moving the cursor up.
+lost_letter : run [] [ 0xc2, 0x41, 0x42 ] ≡ ([], [ none, some 0x42 ])
+lost_letter = refl
+
+lost_escape : run [] [ 0xe2, 0x1b, 0x5b, 0x41 ] ≡ ([], [ none, some 0x5b, some 0x41 ])
+lost_escape = refl
+
+-- ---- The same bytes if such a byte is read again, as the first of a character. That is what the Unicode
+-- standard wants, and `String::from_utf8_lossy` does it.
+
+step_again : Fit → (pending : List ℕ) (byte : ℕ) → Outcome
+step_again Neither (_ ∷ _) byte = after [ none ] (step [] byte)
+step_again fits pending byte = judge fits (pending ++ [ byte ])
+
+run_again : (pending bytes : List ℕ) → Outcome
+unfolding step_again
+run_again pending [] = (pending, [])
+run_again pending (byte ∷ rest) =
+    let now = step_again (fit (pending ++ [ byte ])) pending byte in after now.1 (run_again now.0 rest)
+
+kept_letter : run_again [] [ 0xc2, 0x41, 0x42 ] ≡ ([], [ none, some 0x41, some 0x42 ])
+unfolding run_again step_again
+kept_letter = refl
+
+kept_escape : run_again [] [ 0xe2, 0x1b, 0x5b, 0x41 ] ≡ ([], [ none, some 0x1b, some 0x5b, some 0x41 ])
+unfolding run_again step_again
+kept_escape = refl
+
+-- The number of calls differs too.
+overlong_here : run [] [ 0xf0, 0x80, 0x80, 0x41 ] ≡ ([], [ none, none, some 0x41 ])
+overlong_here = refl
+
+overlong_again : run_again [] [ 0xf0, 0x80, 0x80, 0x41 ] ≡ ([], [ none, none, none, some 0x41 ])
+unfolding run_again step_again
+overlong_again = refl

@@ -1,0 +1,13 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Laws
+pub mod State
+pub mod Steps
+pub mod Table
+
+pub use Rattle.core.specs.Traits.Clone as clone
+pub from Rattle.core.specs.Text.Utf8 use IsScalar, encode
+pub from Rattle.utf8parse.specs.State use *
+pub from Rattle.utf8parse.specs.Steps use *
+pub from Rattle.utf8parse.specs.Table use *

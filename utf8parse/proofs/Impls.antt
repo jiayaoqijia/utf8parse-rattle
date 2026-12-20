@@ -1,0 +1,17 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `==` is an equivalence.
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total, ties
+from Rattle.core.specs.Lemmas.Traits.PartialCmp use of_ties
+from Rattle.core.specs.Traits.Cmp use IsEquivalence, IsPartialEquivalence
+from Rattle.utf8parse.specs use same_bytes
+
+pub impl-PartialEq-for-Parser-laws : IsPartialEquivalence same_bytes
+impl-PartialEq-for-Parser-laws = of_ties text_total
+
+pub impl-Eq-for-Parser-laws : IsEquivalence same_bytes
+impl-Eq-for-Parser-laws = ties text_total

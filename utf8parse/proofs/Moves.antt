@@ -1,0 +1,39 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A state and a byte, against the bytes that the state stands for.
+from RattleGenerated.Prelude use ThisTarget
+mod Moves {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.utf8parse.crate.proofs.Rows {𝓁} use IsOne, first, next, row-first, row-next
+from Rattle.utf8parse.crate.contracts {𝓁} use rows-ROWS-value
+from Rattle.utf8parse.specs use IsState, Moves
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use cond
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub moves : (point state byte : ℕ) → IsState point state → byte < 256
+    → Moves point state byte (point * 64 + cond (eqb state 0) (first byte) (byte % 64)) (next state byte)
+moves point state byte (inl at) small = grind_qf only (at, small)
+moves point state byte (inr (inl at)) small = grind_qf only (at, small)
+moves point state byte (inr (inr (inl at))) small = grind_qf only (at, small)
+moves point state byte (inr (inr (inr (inl at)))) small = grind_qf only (at, small)
+moves point state byte (inr (inr (inr (inr (inl at))))) small = grind_qf only (at, small)
+moves point state byte (inr (inr (inr (inr (inr at))))) small = grind_qf only (at, small)
+
+pub moved : (point state byte row bits then : ℕ) → IsState point state → byte < 256
+    → get_elem? rows-ROWS-value byte ≡ some row
+    → bits ≡ point * 64 + cond (eqb state 0) (row / 2 ^ 56) (byte % 64)
+    → then ≡ row / 2 ^ state % 64
+    → Moves point state byte bits then
+moved point state byte row bits then is small at has goes =
+    let one : IsOne state = grind_qf only is in
+    let head : row / 2 ^ 56 ≡ first byte = row-first byte row at in
+    let to : then ≡ next state byte = goes ∙ row-next state byte row at one in
+    let all : bits ≡ point * 64 + cond (eqb state 0) (first byte) (byte % 64) =
+      has ∙ ap (λ it. point * 64 + cond (eqb state 0) it (byte % 64)) head in
+    rw (all, to) (moves point state byte is small)

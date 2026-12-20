@@ -1,0 +1,281 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions, for callers.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, IsUtf8, encode, encode_all, last_bits
+from Rattle.utf8parse.specs.Steps use Event, Told, after, judge, run, step
+from Rattle.utf8parse.specs.Table use Fit, Neither, Start, Whole, code, fit
+from native.Bool use eqb, ltb
+from native.List use length, length-append, replicate
+from std.Bool use cond
+from std.List use List, append-nil, append_assoc, foldl, map, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The table and the encoding of RFC 3629, which Rattle's library has as `encode`
+
+pub encode-whole : (c : ℕ) → IsScalar c → (fit (encode c) ≡ Whole) × (code (encode c) ≡ c)
+encode-whole c is = grind_qf
+
+-- The bytes of a whole character are the ones that encode it. So it is no surrogate, at most 10FFFF, and has
+-- no shorter form.
+pub whole-encodes : (bytes : List ℕ) → fit bytes ≡ Whole → IsScalar (code bytes) × (encode (code bytes) ≡ bytes)
+whole-encodes [] is = absurd (grind_qf only is)
+whole-encodes [ a ] is = grind_qf
+whole-encodes [ a, b ] is = grind_qf
+whole-encodes [ a, b, c ] is = grind_qf
+whole-encodes [ a, b, c, d ] is = grind_qf
+whole-encodes (a ∷ b ∷ c ∷ d ∷ e ∷ rest) is = absurd (grind_qf only is)
+
+-- What can follow
+ending : List ℕ → List ℕ
+ending [ a ] =
+    cond (ltb a 0xe0) [ 0x80 ]
+      (cond (eqb a 0xe0) [ 0xa0, 0x80 ]
+        (cond (ltb a 0xf0) [ 0x80, 0x80 ] (cond (eqb a 0xf0) [ 0x90, 0x80, 0x80 ] [ 0x80, 0x80, 0x80 ])))
+ending [ a, _ ] = cond (ltb a 0xf0) [ 0x80 ] [ 0x80, 0x80 ]
+ending _ = [ 0x80 ]
+
+start-ends : (bytes : List ℕ) → bytes ≢ [] → fit bytes ≡ Start
+    → (fit (bytes ++ ending bytes) ≡ Whole) × (ending bytes ≢ [])
+unfolding ending
+start-ends [] some_are _ = absurd (some_are refl)
+start-ends [ a ] _ is = grind_qf
+start-ends [ a, b ] _ is = grind_qf
+start-ends [ a, b, c ] _ is = grind_qf
+start-ends [ a, b, c, d ] _ is = absurd (grind_qf only is)
+start-ends (a ∷ b ∷ c ∷ d ∷ e ∷ rest) _ is = absurd (grind_qf only is)
+
+-- The start of a character goes on.
+pub start-goes_on : (bytes : List ℕ) → fit bytes ≡ Start
+    → (c : ℕ) × (more : List ℕ) × IsScalar c × (encode c ≡ bytes ++ more) × (more ≢ [])
+start-goes_on [] _ = (0, [ 0 ], inl omega, refl, λ is. cc only is)
+start-goes_on (a ∷ rest) is =
+    let bytes = a ∷ rest in
+    let ends : (fit (bytes ++ ending bytes) ≡ Whole) × (ending bytes ≢ []) =
+      start-ends bytes (λ same. cc only same) is in
+    let whole = whole-encodes (bytes ++ ending bytes) ends.0 in
+    (code (bytes ++ ending bytes), ending bytes, whole.0, whole.1, ends.1)
+
+pub start-is : (bytes : List ℕ) (c : ℕ) (more : List ℕ) → IsScalar c → encode c ≡ bytes ++ more → more ≢ []
+    → fit bytes ≡ Start
+start-is bytes c [] _ _ some_are = absurd (some_are refl)
+start-is [] _ (_ ∷ _) _ _ _ = refl
+start-is [ a ] c (m ∷ more) is whole _ = grind_qf only (is, whole)
+start-is [ a, b ] c (m ∷ more) is whole _ = grind_qf only (is, whole)
+start-is [ a, b, d ] c (m ∷ more) is whole _ = grind_qf only (is, whole)
+start-is (a ∷ b ∷ d ∷ e ∷ bytes) c (m ∷ more) is whole _ =
+    absurd (omega only (ap length whole, length-append bytes (m ∷ more), (encode_length c).1))
+
+-- ---- Pieces
+
+after-after : (one two : List Event) (last : List ℕ × List Event)
+    → after one (after two last) ≡ after (one ++ two) last
+after-after one two last = ap (λ events. (last.0, events)) (sym (append_assoc one two last.1))
+
+-- Bytes may come in any pieces.
+pub run-append : (pending front back : List ℕ)
+    → run pending (front ++ back) ≡ after (run pending front).1 (run (run pending front).0 back)
+run-append pending [] back = refl
+run-append pending (byte ∷ front) back =
+    ap (after (step pending byte).1) (run-append (step pending byte).0 front back)
+    ∙ after-after (step pending byte).1 (run (step pending byte).0 front).1 _
+
+pub told-append : {R : Type 0} (told : R → Event → R → Type 0) (front back : List Event) (a b c : R)
+    → Told told front a b
+    → Told told back b c
+    → Told told (front ++ back) a c
+told-append told [] back a b c same later = subst (λ it. Told told back it c) same later
+told-append told (event ∷ front) back a b c (next, here, there) later =
+    (next, here, told-append told front back next b c there later)
+
+-- ---- Receivers
+
+-- One that computes ends at what it computes from all calls.
+pub told-computed : {R : Type 0} (does : R → Event → R) (events : List Event) (before now : R)
+    → Told (λ old event new. new ≡ does old event) events before now
+    → now ≡ foldl does before events
+told-computed does [] before now same = same
+told-computed does (event ∷ events) before now (next, here, later) =
+    told-computed does events next now later ∙ ap (λ it. foldl does it events) here
+
+-- One that keeps all calls has them in order.
+pub told-kept : (events before now : List Event) → Told (λ old event new. new ≡ old ++ [ event ]) events before now
+    → now ≡ before ++ events
+told-kept [] before now same = same ∙ sym (append-nil before)
+told-kept (event ∷ events) before now (next, here, later) =
+    told-kept events next now later ∙ ap (λ it. it ++ events) here ∙ append_assoc before [ event ] events
+
+-- ---- Text
+
+-- One character's bytes give that character.
+pub run-encode : (c : ℕ) → IsScalar c → run [] (encode c) ≡ ([], [ some c ])
+run-encode c is = grind_qf
+
+-- A text gives its characters, in order, and nothing else, and then nothing waits.
+pub run-text : (characters : List ℕ) → AreScalars characters
+    → run [] (encode_all characters) ≡ ([], map some characters)
+run-text [] _ = refl
+run-text (c ∷ rest) (here, later) =
+    run-append [] (encode c) (encode_all rest)
+    ∙ ap (λ it. after it.1 (run it.0 (encode_all rest))) (run-encode c here)
+    ∙ ap (after [ some c ]) (run-text rest later)
+
+-- There was no `invalid_sequence`.
+abbrev pub NoneInvalid : List Event → Type 0
+NoneInvalid [] = Unit {0}
+NoneInvalid (some _ ∷ events) = NoneInvalid events
+NoneInvalid (none ∷ _) = ⊥
+
+-- These are the characters of a text that has these bytes, and the receiver got just them.
+abbrev pub IsText : (characters bytes : List ℕ) (events : List Event) → Type 0
+IsText characters bytes events =
+    AreScalars characters × (bytes ≡ encode_all characters) × (events ≡ map some characters)
+
+-- The other way: without a mistake, and if nothing waits at the end, the bytes were a text.
+pub text-run : (pending bytes : List ℕ) → (run pending bytes).0 ≡ [] → NoneInvalid (run pending bytes).1
+    → (characters : List ℕ) × IsText characters (pending ++ bytes) (run pending bytes).1
+text-run pending [] ended _ = ([], (tt, append-nil pending ∙ ended, refl))
+text-run pending (byte ∷ rest) all_ended all_fine =
+    go (fit now) refl (λ before. text-run before rest) all_ended all_fine
+  where
+    now : List ℕ
+    now = pending ++ [ byte ]
+    cut : pending ++ byte ∷ rest ≡ now ++ rest
+    cut = sym (append_assoc pending [ byte ] rest)
+    go : (is : Fit) → fit now ≡ is
+        → ((before : List ℕ) → (run before rest).0 ≡ [] → NoneInvalid (run before rest).1
+          → (characters : List ℕ) × IsText characters (before ++ rest) (run before rest).1)
+        → (run (judge is now).0 rest).0 ≡ []
+        → NoneInvalid ((judge is now).1 ++ (run (judge is now).0 rest).1)
+        → (characters : List ℕ)
+          × IsText characters (pending ++ byte ∷ rest) ((judge is now).1 ++ (run (judge is now).0 rest).1)
+    go Whole is later ended fine =
+        let it = later [] ended fine in
+        let whole = whole-encodes now is in
+        (code now ∷ it.0,
+          ((whole.0, it.1.0),
+            cut ∙ ap (λ front. front ++ rest) (sym whole.1) ∙ ap (λ back. encode (code now) ++ back) it.1.1,
+            ap (λ events. some (code now) ∷ events) it.1.2))
+    go Start is later ended fine =
+        let it = later now ended fine in (it.0, (it.1.0, cut ∙ it.1.1, it.1.2))
+    go Neither _ _ _ fine = absurd fine
+
+none-invalid : (characters : List ℕ) → NoneInvalid (map some characters)
+none-invalid [] = tt
+none-invalid (_ ∷ rest) = none-invalid rest
+
+-- So exactly the valid texts pass.
+pub is_utf8-run : (bytes : List ℕ) → IsUtf8 bytes ↔ (((run [] bytes).0 ≡ []) × NoneInvalid (run [] bytes).1)
+is_utf8-run bytes = (there, back)
+  where
+    there : IsUtf8 bytes → ((run [] bytes).0 ≡ []) × NoneInvalid (run [] bytes).1
+    there (characters, scalars, is) =
+        let does : run [] bytes ≡ ([], map some characters) = ap (run []) is ∙ run-text characters scalars in
+        (ap (λ it. it.0) does, subst (λ it. NoneInvalid it.1) (sym does) (none-invalid characters))
+    back : ((run [] bytes).0 ≡ []) × NoneInvalid (run [] bytes).1 → IsUtf8 bytes
+    back (ended, fine) = let it = text-run [] bytes ended fine in (it.0, it.1.0, it.1.1)
+
+-- ---- Every case
+
+abbrev pub AreCharacters : List Event → Type 0
+AreCharacters [] = Unit {0}
+AreCharacters (some c ∷ events) = IsScalar c × AreCharacters events
+AreCharacters (none ∷ events) = AreCharacters events
+
+-- Whatever the bytes are, `codepoint` only ever gets a character.
+pub run-characters : (pending bytes : List ℕ) → AreCharacters (run pending bytes).1
+run-characters pending [] = tt
+run-characters pending (byte ∷ rest) = go (fit now) refl (λ before. run-characters before rest)
+  where
+    now : List ℕ
+    now = pending ++ [ byte ]
+    go : (is : Fit) → fit now ≡ is → ((before : List ℕ) → AreCharacters (run before rest).1)
+        → AreCharacters ((judge is now).1 ++ (run (judge is now).0 rest).1)
+    go Whole is later = ((whole-encodes now is).0, later [])
+    go Start _ later = later now
+    go Neither _ later = later []
+
+-- What waits is the start of a character, so at most 3 bytes.
+pub run-start : (pending bytes : List ℕ) → fit pending ≡ Start → fit (run pending bytes).0 ≡ Start
+run-start pending [] is = is
+run-start pending (byte ∷ rest) _ = run-start (step pending byte).0 rest (go (fit now) refl)
+  where
+    now : List ℕ
+    now = pending ++ [ byte ]
+    go : (is : Fit) → fit now ≡ is → fit (judge is now).0 ≡ Start
+    go Whole _ = refl
+    go Start is = is
+    go Neither _ = refl
+
+pub start-short : (pending : List ℕ) → fit pending ≡ Start → length pending ≤ 3
+start-short [] _ = omega
+start-short [ _ ] _ = omega
+start-short [ _, _ ] _ = omega
+start-short [ _, _, _ ] _ = omega
+start-short [ a, b, c, d ] is = absurd (grind_qf only is)
+start-short (a ∷ b ∷ c ∷ d ∷ e ∷ rest) is = absurd (grind_qf only is)
+
+-- ---- After a mistake
+
+-- The byte that can't go on the character is lost with it.
+pub run-invalid : (pending : List ℕ) (byte : ℕ) (rest : List ℕ) → fit (pending ++ [ byte ]) ≡ Neither
+    → run pending (byte ∷ rest) ≡ after [ none ] (run [] rest)
+run-invalid pending byte rest is = rw is refl
+
+start-broken : (pending : List ℕ) (byte : ℕ) → fit pending ≡ Start → pending ≢ [] → (byte < 0x80) ⊎ (0xc0 ≤ byte)
+    → fit (pending ++ [ byte ]) ≡ Neither
+start-broken [] _ _ some_wait _ = absurd (some_wait refl)
+start-broken [ a ] byte is _ no_tail = grind_qf only (is, no_tail)
+start-broken [ a, b ] byte is _ no_tail = grind_qf only (is, no_tail)
+start-broken [ a, b, c ] byte is _ no_tail = grind_qf only (is, no_tail)
+start-broken [ a, b, c, d ] byte is _ _ = absurd (grind_qf only is)
+start-broken (a ∷ b ∷ c ∷ d ∷ e ∷ rest) byte is _ _ = absurd (grind_qf only is)
+
+abbrev AreTails : List ℕ → Type 0
+AreTails [] = Unit {0}
+AreTails (byte ∷ rest) = (0x80 ≤ byte) × (byte < 0xc0) × AreTails rest
+
+run-tails : (tails rest : List ℕ) → AreTails tails
+    → run [] (tails ++ rest) ≡ after (replicate (length tails) none) (run [] rest)
+unfolding replicate
+run-tails [] rest _ = refl
+run-tails (byte ∷ tails) rest (low, high, later) =
+    let alone : fit [ byte ] ≡ Neither = grind_qf only (low, high) in
+    run-invalid [] byte (tails ++ rest) alone ∙ ap (after [ none ]) (run-tails tails rest later)
+
+encode-parts : (c : ℕ) → IsScalar c
+    → (first : ℕ) × (tails : List ℕ) × (encode c ≡ first ∷ tails) × ((first < 0x80) ⊎ (0xc0 ≤ first)) × AreTails tails
+encode-parts c is = go omega
+  where
+    go : (c < 0x80) ⊎ (0x80 ≤ c × c < 0x800) ⊎ (0x800 ≤ c × c < 0x1_0000) ⊎ (0x1_0000 ≤ c)
+        → (first : ℕ)
+          × (tails : List ℕ)
+          × (encode c ≡ first ∷ tails)
+          × ((first < 0x80) ⊎ (0xc0 ≤ first))
+          × AreTails tails
+    go (inl small) = (c, [], grind_qf only small, inl small, tt)
+    go (inr (inl two)) =
+        (0xc0 + c / 0x40, [ last_bits c ], grind_qf only two, inr omega, (omega, omega, tt))
+    go (inr (inr (inl three))) =
+        (0xe0 + c / 0x1000, [ last_bits (c / 0x40), last_bits c ], grind_qf only three, inr omega,
+          (omega, omega, (omega, omega, tt)))
+    go (inr (inr (inr four))) =
+        (0xf0 + c / 0x4_0000, [ last_bits (c / 0x1000), last_bits (c / 0x40), last_bits c ], grind_qf only four,
+          inr omega, (omega, omega, (omega, omega, (omega, omega, tt))))
+
+-- So if a character is cut off and a text follows, the first character of that text is lost too, with a call of
+-- `invalid_sequence` for each of its bytes. All others come through.
+pub run-cut_off : (pending : List ℕ) (c : ℕ) (rest : List ℕ) → fit pending ≡ Start → pending ≢ [] → IsScalar c
+    → run pending (encode c ++ rest) ≡ after (replicate (length (encode c)) none) (run [] rest)
+unfolding replicate
+run-cut_off pending c rest is some_wait is_scalar =
+    let parts = encode-parts c is_scalar in
+    ap (λ it. run pending (it ++ rest)) parts.2
+    ∙ run-invalid pending parts.0 (parts.1 ++ rest) (start-broken pending parts.0 is some_wait parts.3)
+    ∙ ap (after [ none ]) (run-tails parts.1 rest parts.4)
+    ∙ ap (λ it. after (replicate (length it) none) (run [] rest)) (sym parts.2)

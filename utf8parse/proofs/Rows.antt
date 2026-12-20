@@ -1,0 +1,101 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the rows of the parser's table hold. All of them are computed here once.
+from RattleGenerated.Prelude use ThisTarget
+mod Rows {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.utf8parse.crate.contracts {𝓁} use rows-ROWS-value
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev within : (low high byte then : ℕ) → ℕ
+within low high byte then = cond (leb low byte && leb byte high) then 48
+
+-- The state after a byte, and 48 if it can't come there.
+abbrev pub next : (state byte : ℕ) → ℕ
+next state byte =
+    cond (eqb state 0)
+      (cond (ltb byte 0x80) 0
+        (cond (ltb byte 0xc2) 48
+          (cond (ltb byte 0xe0) 6
+            (cond (eqb byte 0xe0) 24
+              (cond (eqb byte 0xed) 30
+                (cond (ltb byte 0xf0) 12
+                  (cond (eqb byte 0xf0) 36
+                    (cond (ltb byte 0xf4) 18
+                      (cond (eqb byte 0xf4) 42 48)))))))))
+      (cond (eqb state 6) (within 0x80 0xbf byte 0)
+        (cond (eqb state 12) (within 0x80 0xbf byte 6)
+          (cond (eqb state 18) (within 0x80 0xbf byte 12)
+            (cond (eqb state 24) (within 0xa0 0xbf byte 6)
+              (cond (eqb state 30) (within 0x80 0x9f byte 6)
+                (cond (eqb state 36) (within 0x90 0xbf byte 12)
+                  (within 0x80 0x8f byte 12)))))))
+
+-- The bits of a character that its first byte has.
+abbrev pub first : (byte : ℕ) → ℕ
+first byte =
+    cond (ltb byte 0x80) byte
+      (cond (ltb byte 0xc0) 0
+        (cond (ltb byte 0xe0) (byte - 0xc0) (cond (ltb byte 0xf0) (byte - 0xe0) (byte % 8))))
+
+row_fits : (byte row : ℕ) → Bool
+row_fits byte row =
+    eqb (row / 2 ^ 0 % 64) (next 0 byte)
+    && eqb (row / 2 ^ 6 % 64) (next 6 byte)
+    && eqb (row / 2 ^ 12 % 64) (next 12 byte)
+    && eqb (row / 2 ^ 18 % 64) (next 18 byte)
+    && eqb (row / 2 ^ 24 % 64) (next 24 byte)
+    && eqb (row / 2 ^ 30 % 64) (next 30 byte)
+    && eqb (row / 2 ^ 36 % 64) (next 36 byte)
+    && eqb (row / 2 ^ 42 % 64) (next 42 byte)
+    && eqb (row / 2 ^ 56) (first byte)
+
+rows_fit : ℕ → List ℕ → Bool
+rows_fit _ [] = true
+rows_fit byte (row ∷ rows) = row_fits byte row && rows_fit (suc byte) rows
+
+all_fit : rows_fit 0 rows-ROWS-value ≡ true
+unfolding rows_fit row_fits
+all_fit = refl
+
+fits_at : (from : ℕ) (rows : List ℕ) (i row : ℕ) → rows_fit from rows ≡ true → get_elem? rows i ≡ some row
+    → row_fits (from + i) row ≡ true
+unfolding rows_fit
+fits_at from [] i row _ is = absurd (cc only is)
+fits_at from (x ∷ rows) zero row fit is = grind only (fit, is)
+fits_at from (x ∷ rows) (suc i) row fit is =
+    let there : row_fits (suc from + i) row ≡ true = fits_at (suc from) rows i row (grind only fit) is in
+    grind only there
+
+abbrev pub IsOne : (state : ℕ) → Type 0
+IsOne state =
+    (state ≡ 0)
+    ⊎ (state ≡ 6)
+    ⊎ (state ≡ 12)
+    ⊎ (state ≡ 18)
+    ⊎ (state ≡ 24)
+    ⊎ (state ≡ 30)
+    ⊎ (state ≡ 36)
+    ⊎ (state ≡ 42)
+
+fits_here : (byte row : ℕ) → get_elem? rows-ROWS-value byte ≡ some row → row_fits byte row ≡ true
+fits_here byte row is =
+    let there : row_fits (0 + byte) row ≡ true = fits_at 0 rows-ROWS-value byte row all_fit is in
+    grind only there
+
+pub row-next : (state byte row : ℕ) → get_elem? rows-ROWS-value byte ≡ some row → IsOne state
+    → row / 2 ^ state % 64 ≡ next state byte
+unfolding row_fits
+row-next state byte row is at = let fit = fits_here byte row is in grind_qf only (fit, at)
+
+pub row-first : (byte row : ℕ) → get_elem? rows-ROWS-value byte ≡ some row → row / 2 ^ 56 ≡ first byte
+unfolding row_fits
+row-first byte row is = let fit = fits_here byte row is in grind_qf only fit

@@ -1,0 +1,146 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Moves
+pub mod Reading
+pub mod Rows
+
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.utf8parse.crate.needs use
+    impl-Parser-advance-prove-2-goal, impl-Parser-advance-prove-goal, slice-characters-ascii-preserved-goal,
+    slice-characters-four-preserved-goal, slice-impl-Parser-advance_slice-each-init-goal,
+    slice-impl-Parser-advance_slice-each-preserved-goal, slice-impl-Parser-advance_slice-returns-clause-told-goal,
+    slice-impl-Parser-advance_slice-returns-goal, slice-starts_ascii-returns-goal
+from Rattle.utf8parse.crate.proofs.Moves use moved
+from Rattle.utf8parse.crate.proofs.Reading use
+    Read, at-later, first-fits, read-all, read-ascii, read-byte, read-first, read-more, starts-below
+from Rattle.utf8parse.specs use Told, run
+from Rattle.core.specs.Numbers.Simd use any
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, leb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, not, true
+from std.List use zip_with, []
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- One byte
+
+pub impl-Parser-advance-prove {𝓁} : impl-Parser-advance-prove-goal {𝓁}
+impl-Parser-advance-prove generics known =
+    let row = known.element-value.value in
+    let state = known.fields_of-self.state in
+    let before = known.fields_of-self.point in
+    let bits : known.point.result ≡ before * 64 + cond (eqb state 0) (row / 2 ^ 56) (known.args.byte % 64) =
+      grind_qf only (known.point.is, known.if-state-eq0.is, known.invariant_of-self.is_state) in
+    let goes : known.next.result ≡ row / 2 ^ state % 64 =
+      known.next.is
+      ∙ ap (λ it. it % 64) (let it : row ≡ row / 2 ^ 0 = omega in it)
+      ∙ ap (λ it. row / 2 ^ it % 64) (sym known.if-state-eq0.is) in
+    moved {𝓁} before state known.args.byte row known.point.result known.next.result known.invariant_of-self.is_state
+      known.ranges.byte known.element-value.is bits goes
+
+pub impl-Parser-advance-prove-2 {𝓁} : impl-Parser-advance-prove-2-goal {𝓁}
+impl-Parser-advance-prove-2 generics known =
+    let row = known.element-value.value in
+    let state = known.fields_of-self.state in
+    let before = known.fields_of-self.point in
+    let bits : known.point.result ≡ before * 64 + cond (eqb state 0) (row / 2 ^ 56) (known.args.byte % 64) =
+      grind_qf only (known.point.is, known.if-state-eq0.is) in
+    moved {𝓁} before state known.args.byte row known.point.result known.next.result known.invariant_of-self.is_state
+      known.ranges.byte known.element-value.is bits known.next.is
+
+-- ---- Slices
+
+pub slice-impl-Parser-advance_slice-each-init {𝓁} : slice-impl-Parser-advance_slice-each-init-goal {𝓁}
+slice-impl-Parser-advance_slice-each-init generics known =
+    let told = generics.R-Receiver.told in
+    let start = known.args.self.old in
+    let bytes = known.args.bytes.now in
+    let first = known.args.receiver.old in
+    elim known.if-state-eq0.branch [
+      | inl way ↦
+        let empty : known.bytes.parser ≡ [] = known.fields_of-parser.is ∙ grind_qf only way.if-state-eq0 in
+        subst (λ it. Read told start bytes first known.if-state-eq0.i it known.if-state-eq0.receiver) (sym empty)
+          (subst (λ it. Read told start bytes first known.if-state-eq0.i [] it) (sym way.receiver-is)
+            (read-more told start bytes first known.bytes.i known.if-state-eq0.i way.characters.result
+              way.split_at.result.1.now known.bytes.receiver way.borrow-characters.new
+              (subst (λ it. Read told start bytes first known.bytes.i it known.bytes.receiver) empty
+                known.bytes.invariant)
+              way.split_at.ensures.rest way.characters.ensures.fits (way.i-is ∙ way.i.is)
+              way.characters.ensures.whole way.characters.ensures.told))
+      | inr way ↦ rw (way.receiver-is, way.i-is) known.bytes.invariant
+    ]
+
+pub slice-impl-Parser-advance_slice-each-preserved {𝓁} : slice-impl-Parser-advance_slice-each-preserved-goal {𝓁}
+slice-impl-Parser-advance_slice-each-preserved generics known =
+    read-byte generics.R-Receiver.told known.args.self.old known.args.bytes.now known.args.receiver.old known.each.i
+      known.i.result known.element-bytes.value known.each.parser known.borrow-advance.new known.each.receiver
+      known.borrow-advance-then-state-ne0.new known.each.invariant known.element-bytes.is known.i.is
+      known.advance.ensures.value known.advance.ensures.told
+
+pub slice-impl-Parser-advance_slice-returns {𝓁} : slice-impl-Parser-advance_slice-returns-goal {𝓁}
+slice-impl-Parser-advance_slice-returns generics known =
+    known.end-self
+    ∙ (read-all generics.R-Receiver.told known.args.self.old known.args.bytes.now known.args.receiver.old known.bytes.i
+      known.bytes.parser known.bytes.receiver known.bytes.invariant
+      (omega (known.bytes-test.is, known.len.ensures.value))).0
+
+pub slice-impl-Parser-advance_slice-returns-clause-told {𝓁} :
+    slice-impl-Parser-advance_slice-returns-clause-told-goal {𝓁}
+slice-impl-Parser-advance_slice-returns-clause-told generics known =
+    let told = generics.R-Receiver.told in
+    let events = (run known.args.self.old known.args.bytes.now).1 in
+    subst (λ it. Told told events known.args.receiver.old it) (sym known.end-receiver)
+      (read-all told known.args.self.old known.args.bytes.now known.args.receiver.old known.bytes.i known.bytes.parser
+        known.bytes.receiver known.bytes.invariant (omega (known.bytes-test.is, known.len.ensures.value))).1
+
+pub slice-characters-ascii-preserved {𝓁} : slice-characters-ascii-preserved-goal {𝓁}
+slice-characters-ascii-preserved generics known =
+    let small : known.element-bytes.value < 128 =
+      known.starts_ascii.ensures.value known.if-starts_ascii.is known.ascii.k known.element-bytes.value
+        known.ascii-test.is
+        (ap (λ it. get_elem? it known.ascii.k) known.split_at.ensures.rest
+          ∙ at-later known.args.bytes.now known.blocks.i known.ascii.k
+          ∙ known.element-bytes.is) in
+    (read-ascii generics.R-Receiver.told [] known.args.bytes.now known.args.receiver.old
+      (known.blocks.i + known.ascii.k) (known.blocks.i + known.k.result) known.element-bytes.value
+      known.ascii.receiver known.borrow-codepoint.new known.ascii.invariant.0 known.element-bytes.is small
+      (omega only known.k.is) known.codepoint.ensures.value,
+      omega only (known.k.is, known.ascii-test.is))
+
+pub slice-characters-four-preserved {𝓁} : slice-characters-four-preserved-goal {𝓁}
+slice-characters-four-preserved generics known =
+    let c = known.first-point.result.0 in
+    let count = known.first-point.result.1 in
+    let some_are : 1 ≤ count = omega known.if-len-eq0.is in
+    let small : count ≤ 4 = first-fits _ c count known.first-point.ensures.value in
+    let call : generics.R-Receiver.told known.four.receiver (Some c) known.borrow-codepoint-else-starts_ascii.new =
+      subst (λ it. generics.R-Receiver.told known.four.receiver (Some it) known.borrow-codepoint-else-starts_ascii.new)
+        known.from_u32_unchecked.ensures.value known.codepoint-else-starts_ascii.ensures.value in
+    (read-first generics.R-Receiver.told [] known.args.bytes.now known.args.receiver.old known.four.i known.i.result c
+      count known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value
+      known.element-bytes-4.value known.four.receiver known.borrow-codepoint-else-starts_ascii.new
+      known.four.invariant.0 known.element-bytes.is known.element-bytes-2.is known.element-bytes-3.is
+      known.element-bytes-4.is known.first-point.ensures.value known.if-len-eq0.is known.i.is call,
+      omega only (known.i.is, known.left.is, known.four-test.is, known.four.invariant.1, small),
+      omega only (known.i.is, known.left.is, known.four-test.is, known.four.invariant.2, some_are))
+
+pub slice-starts_ascii-returns {𝓁} : slice-starts_ascii-returns-goal {𝓁}
+slice-starts_ascii-returns known is i byte small at =
+    let none_are : any (zip_with leb known.splat.result known.from_slice.result) ≡ known.any.result =
+      ap any (sym known.simd_ge.ensures.value) ∙ sym known.any.ensures.value in
+    starts-below known.args.bytes.now known.from_slice.result known.splat.result i byte known.from_slice.ensures.value
+      known.splat.ensures.value (none_are ∙ unset known.any.result is) small at
+  where
+    unset : (b : Bool) → not b ≡ true → b ≡ false
+    unset true clash = absurd (cc only clash)
+    unset false _ = refl

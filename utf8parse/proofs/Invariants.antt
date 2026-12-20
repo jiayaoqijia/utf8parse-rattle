@@ -1,0 +1,39 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use Rattle.utf8parse.crate.given {𝓁} as asked_for
+from Rattle.utf8parse.crate.proofs.Reading use Read
+from native.List use length
+from std.List use []
+
+abbrev pub slice-impl-Parser-advance_slice : (generics : _) → asked_for.slice-impl-Parser-advance_slice-given generics
+slice-impl-Parser-advance_slice generics = record {
+  bytes = λ now.
+    Read generics.R-Receiver.told now.args.self.old now.bytes.now now.args.receiver.old now.i now.parser
+      now.receiver.old;
+  bytes-measure = λ now. length now.bytes - now.i;
+  each = λ now.
+    Read generics.R-Receiver.told now.args.self.old now.bytes.now now.args.receiver.old now.i now.parser
+      now.receiver.old;
+  each-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub slice-characters : (generics : _) → asked_for.slice-characters-given generics
+slice-characters generics = record {
+  blocks = λ now. Read generics.R-Receiver.told [] now.bytes.now now.args.receiver.old now.i [] now.receiver.old;
+  blocks-measure = λ now. length now.bytes - now.i;
+  ascii = λ now.
+    Read generics.R-Receiver.told [] now.bytes.now now.args.receiver.old (now.i + now.k) [] now.receiver.old
+    × (now.k ≤ 16);
+  ascii-measure = λ now. 16 - now.k;
+  four = λ now.
+    Read generics.R-Receiver.told [] now.bytes.now now.args.receiver.old now.i [] now.receiver.old
+    × (now.i + 4 * now.left ≤ length now.bytes.now)
+    × (now.i-initial + 4 ≤ now.i + now.left);
+  four-measure = λ now. now.left;
+}

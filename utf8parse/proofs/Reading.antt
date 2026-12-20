@@ -1,0 +1,160 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How far a slice has been read, and what its vectors say.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, drop_next
+from Rattle.core.specs.Numbers.Simd use any
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.utf8parse.specs use Event, IsFirstOf, Told, after, run, step
+from Rattle.utf8parse.specs.Laws use run-append, run-encode, told-append
+from native.Bool use leb
+from native.List use
+    drop, get_elem?, length, length-drop, length-take, replicate, take, take-add, take-append_of_le,
+    take_of_length-le
+from std.Bool use false
+from std.List use List, append-nil, zip_with, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {R : Type 0} (told : R → Event → R → Type 0) (start bytes : List ℕ) (before : R) where
+  -- The first `i` bytes are read, these wait, and the receiver is `now`.
+  abbrev pub Read : (i : ℕ) (pending : List ℕ) (now : R) → Type 0
+  Read i pending now =
+      (i ≤ length bytes)
+      × ((run start (take i bytes)).0 ≡ pending)
+      × Told told (run start (take i bytes)).1 before now
+
+  pub read-none : Read 0 start before
+  read-none = (omega, refl, refl)
+
+  -- The next piece
+  pub read-on : (i n : ℕ) (pending then : List ℕ) (events : List Event) (now later : R) → Read i pending now
+      → i + n ≤ length bytes
+      → run pending (take n (drop i bytes)) ≡ (then, events)
+      → Told told events now later
+      → Read (i + n) then later
+  read-on i n pending then events now later so_far fits piece calls =
+      let front = run start (take i bytes) in
+      let cut : run start (take (i + n) bytes) ≡ after front.1 (then, events) =
+        ap (run start) (take-add i n bytes)
+        ∙ run-append start (take i bytes) (take n (drop i bytes))
+        ∙ ap (λ it. after front.1 (run it (take n (drop i bytes)))) so_far.1
+        ∙ ap (after front.1) piece in
+      (fits, ap (λ it. it.0) cut,
+        subst (λ it. Told told it before later) (sym (ap (λ it. it.1) cut))
+          (told-append told front.1 events before now later so_far.2 calls))
+
+  -- Characters, as `characters` reads them
+  pub read-more : (i next n : ℕ) (rest : List ℕ) (now later : R) → Read i [] now
+      → rest ≡ drop i bytes
+      → n ≤ length rest
+      → next ≡ i + n
+      → (run [] (take n rest)).0 ≡ []
+      → Told told (run [] (take n rest)).1 now later
+      → Read next [] later
+  read-more i next n rest now later so_far is_rest fits is_next whole calls =
+      subst (λ it. Read it [] later) (sym is_next)
+        (read-on i n [] [] (run [] (take n rest)).1 now later so_far
+          (omega only (so_far.0, fits, ap length is_rest, length-drop i bytes))
+          (ap (λ it. run [] (take n it)) (sym is_rest) ∙ ap (λ it. (it, (run [] (take n rest)).1)) whole) calls)
+
+  -- One byte, as `advance` reads it
+  pub read-byte : (i next byte : ℕ) (pending then : List ℕ) (now later : R) → Read i pending now
+      → get_elem? bytes i ≡ some byte
+      → next ≡ i + 1
+      → then ≡ (step pending byte).0
+      → Told told (step pending byte).1 now later
+      → Read next then later
+  read-byte i next byte pending then now later so_far at is_next is_then calls =
+      let piece : take 1 (drop i bytes) ≡ [ byte ] = ap (take 1) (drop_next bytes i at) in
+      let does : run pending (take 1 (drop i bytes)) ≡ (then, (step pending byte).1) =
+        ap (run pending) piece ∙ (λ j. (is_then' j, append-nil (step pending byte).1 j)) in
+      subst (λ it. Read it then later) (sym is_next)
+        (read-on i 1 pending then (step pending byte).1 now later so_far (omega only (at_bound bytes i at)) does
+          calls)
+    where
+      is_then' : (step pending byte).0 ≡ then
+      is_then' = sym is_then
+
+  -- One that is ASCII
+  pub read-ascii : (i next byte : ℕ) (now later : R) → Read i [] now
+      → get_elem? bytes i ≡ some byte
+      → byte < 128
+      → next ≡ i + 1
+      → told now (some byte) later
+      → Read next [] later
+  read-ascii i next byte now later so_far at small is_next call =
+      let does : step [] byte ≡ ([], [ some byte ]) = grind_qf only small in
+      read-byte i next byte [] [] now later so_far at is_next (sym (ap (λ it. it.0) does))
+        (subst (λ it. Told told it.1 now later) (sym does) (later, call, refl))
+
+  -- A whole character
+  pub read-first : (i next c count : ℕ) (a b d e : ℕ) (now later : R) → Read i [] now
+      → get_elem? bytes i ≡ some a
+      → get_elem? bytes (i + 1) ≡ some b
+      → get_elem? bytes (i + 2) ≡ some d
+      → get_elem? bytes (i + 3) ≡ some e
+      → IsFirstOf [ a, b, d, e ] c count
+      → ¬ (count ≡ 0)
+      → next ≡ i + count
+      → told now (some c) later
+      → Read next [] later
+  read-first i next c count a b d e now later so_far at0 at1 at2 at3 (inl none_are) some_are _ _ =
+      absurd (some_are none_are)
+  read-first i next c count a b d e now later so_far at0 at1 at2 at3 (inr is) some_are is_next calls =
+      let rest = drop (i + 3 + 1) bytes in
+      let four : drop i bytes ≡ a ∷ b ∷ d ∷ e ∷ rest =
+        drop_next bytes i at0
+        ∙ ap (λ it. a ∷ it) (drop_next bytes (i + 1) at1)
+        ∙ ap (λ n. a ∷ b ∷ drop n bytes) (let it : i + 1 + 1 ≡ i + 2 = omega in it)
+        ∙ ap (λ it. a ∷ b ∷ it) (drop_next bytes (i + 2) at2)
+        ∙ ap (λ n. a ∷ b ∷ d ∷ drop n bytes) (let it : i + 2 + 1 ≡ i + 3 = omega in it)
+        ∙ ap (λ it. a ∷ b ∷ d ∷ it) (drop_next bytes (i + 3) at3) in
+      let piece : take count (drop i bytes) ≡ encode c =
+        ap (take count) four ∙ take-append_of_le count [ a, b, d, e ] rest is.1 ∙ is.3 in
+      subst (λ it. Read it [] later) (sym is_next)
+        (read-on i count [] [] [ some c ] now later so_far (omega only (at_bound bytes (i + 3) at3, is.1))
+          (ap (run []) piece ∙ run-encode c is.2) (later, calls, refl))
+
+  -- All of them
+  pub read-all : (i : ℕ) (pending : List ℕ) (now : R) → Read i pending now → length bytes ≤ i
+      → (pending ≡ (run start bytes).0) × Told told (run start bytes).1 before now
+  read-all i pending now so_far done =
+      let whole : take i bytes ≡ bytes = take_of_length-le bytes done in
+      (sym so_far.1 ∙ ap (λ it. (run start it).0) whole,
+        subst (λ it. Told told (run start it).1 before now) whole so_far.2)
+
+pub at-later : (list : List ℕ) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+at-later list zero i = ap (get_elem? list) omega
+at-later [] (suc n) i = sym (ap (get_elem? []) (let it : suc n + i ≡ suc (n + i) = omega in it))
+at-later (x ∷ list) (suc n) i =
+    at-later list n i ∙ ap (get_elem? (x ∷ list)) (let it : suc (n + i) ≡ suc n + i = omega in it)
+
+pub first-fits : (bytes : List ℕ) (c count : ℕ) → IsFirstOf bytes c count → count ≤ 4
+first-fits bytes c count (inl is) = omega only is
+first-fits bytes c count (inr is) = is.1
+
+-- Every lane is below 128.
+pub lanes-below : (group : List ℕ) (n i byte : ℕ) → any (zip_with leb (replicate n 128) group) ≡ false
+    → length group ≤ n
+    → get_elem? group i ≡ some byte
+    → byte < 128
+unfolding replicate zip_with
+lanes-below [] n i byte none_are fits at = absurd (grind only at)
+lanes-below (x ∷ group) zero i byte none_are fits at = absurd (omega only fits)
+lanes-below (x ∷ group) (suc n) zero byte none_are fits at = grind only (none_are, at)
+lanes-below (x ∷ group) (suc n) (suc i) byte none_are fits at =
+    lanes-below group n i byte (grind only none_are) (omega only fits) at
+
+pub starts-below : (bytes group n128 : List ℕ) (i byte : ℕ) → group ≡ take 16 bytes → n128 ≡ replicate 16 128
+    → any (zip_with leb n128 group) ≡ false
+    → i < 16
+    → get_elem? bytes i ≡ some byte
+    → byte < 128
+starts-below bytes group n128 i byte is_group is128 none_are small at =
+    lanes-below group 16 i byte (ap (λ it. any (zip_with leb it group)) (sym is128) ∙ none_are)
+      (omega only (ap length is_group, length-take 16 bytes))
+      (ap (λ it. get_elem? it i) is_group ∙ at_take bytes 16 i small ∙ at)

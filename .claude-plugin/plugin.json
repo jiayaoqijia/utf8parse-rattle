@@ -1,0 +1,12 @@
+{
+  "name": "utf8parse-rattle",
+  "version": "0.1.0",
+  "description": "Use utf8parse-rattle, a proved UTF-8 parser for Rattle: one byte at a time or whole slices, the exact characters, and exactly what happens after a broken one.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/utf8parse-rattle",
+  "repository": "https://github.com/jiayaoqijia/utf8parse-rattle"
+}

@@ -1,0 +1,114 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the text holds after the calls for some bytes.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8, encode_all
+from Rattle.example.specs use Holds, characters_of, is_character
+from Rattle.example.types use Text
+from Rattle.utf8parse.specs use Event, Told, run, same_bytes
+from Rattle.utf8parse.specs.Laws use NoneInvalid, run-append, run-text, text-run
+from std.Bool use Bool, and_assoc, false, true, ◌&&◌
+from std.List use List, append-nil, append_assoc, map, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What one call does
+abbrev pub Keeps : Text → Event → Text → Type 0
+Keeps old event new =
+    (new.characters ≡ old.characters ++ characters_of event) × (new.is_valid ≡ (old.is_valid && is_character event))
+
+abbrev pub kept : List Event → List ℕ
+kept [] = []
+kept (event ∷ events) = characters_of event ++ kept events
+
+abbrev pub all : List Event → Bool
+all [] = true
+all (event ∷ events) = is_character event && all events
+
+and-true : (b : Bool) → (b && true) ≡ b
+and-true true = refl
+and-true false = refl
+
+told-kept : (events : List Event) (old new : Text) → Told Keeps events old new
+    → (new.characters ≡ old.characters ++ kept events) × (new.is_valid ≡ (old.is_valid && all events))
+told-kept [] old new same =
+    (ap (λ it. it.characters) same ∙ sym (append-nil old.characters),
+      ap (λ it. it.is_valid) same ∙ sym (and-true old.is_valid))
+told-kept (event ∷ events) old new (next, here, later) =
+    let rest = told-kept events next new later in
+    (rest.0 ∙ ap (λ it. it ++ kept events) here.0 ∙ append_assoc old.characters (characters_of event) (kept events),
+      rest.1 ∙ ap (λ it. it && all events) here.1 ∙ and_assoc old.is_valid (is_character event) (all events))
+
+kept-append : (front back : List Event) → kept (front ++ back) ≡ kept front ++ kept back
+kept-append [] _ = refl
+kept-append (event ∷ front) back =
+    ap (λ it. characters_of event ++ it) (kept-append front back)
+    ∙ sym (append_assoc (characters_of event) (kept front) (kept back))
+
+all-append : (front back : List Event) → all (front ++ back) ≡ (all front && all back)
+all-append [] _ = refl
+all-append (event ∷ front) back =
+    ap (λ it. is_character event && it) (all-append front back)
+    ∙ sym (and_assoc (is_character event) (all front) (all back))
+
+-- These bytes are read.
+abbrev pub HasRead : (done waiting : List ℕ) (text : Text) → Type 0
+HasRead done waiting text =
+    (waiting ≡ (run [] done).0) × (text.characters ≡ kept (run [] done).1) × (text.is_valid ≡ all (run [] done).1)
+
+pub read-piece : (done piece waiting then : List ℕ) (text later : Text) → HasRead done waiting text
+    → then ≡ (run waiting piece).0
+    → Told Keeps (run waiting piece).1 text later
+    → HasRead (done ++ piece) then later
+read-piece done piece waiting then text later so_far is_then calls =
+    let front = run [] done in
+    let whole = run-append [] done piece in
+    let here : run waiting piece ≡ run front.0 piece = ap (λ it. run it piece) so_far.0 in
+    let now = told-kept (run waiting piece).1 text later calls in
+    (is_then ∙ ap (λ it. it.0) here ∙ sym (ap (λ it. it.0) whole),
+      now.0
+      ∙ (λ j. so_far.1 j ++ kept (here j).1)
+      ∙ sym (kept-append front.1 (run front.0 piece).1)
+      ∙ sym (ap (λ it. kept it.1) whole),
+      now.1
+      ∙ (λ j. so_far.2 j && all (here j).1)
+      ∙ sym (all-append front.1 (run front.0 piece).1)
+      ∙ sym (ap (λ it. all it.1) whole))
+
+none-invalid : (events : List Event) → all events ≡ true → NoneInvalid events
+none-invalid [] _ = tt
+none-invalid (some _ ∷ events) fine = none-invalid events fine
+none-invalid (none ∷ _) fine = absurd (cc only fine)
+
+kept-map : (characters : List ℕ) → kept (map some characters) ≡ characters
+kept-map [] = refl
+kept-map (c ∷ rest) = ap (λ it. c ∷ it) (kept-map rest)
+
+all-map : (characters : List ℕ) → all (map some characters) ≡ true
+all-map [] = refl
+all-map (_ ∷ rest) = all-map rest
+
+is-nil : (waiting : List ℕ) → same_bytes waiting [] ≡ true → waiting ≡ []
+is-nil [] _ = refl
+is-nil (_ ∷ _) same = absurd (cc only same)
+
+pub read-valid : (bytes waiting : List ℕ) (text : Text) → HasRead bytes waiting text → text.is_valid ≡ true
+    → same_bytes waiting [] ≡ true
+    → Holds text.characters bytes
+read-valid bytes waiting text (is_waiting, has, fine) is_valid ended =
+    let no_mistake = none-invalid (run [] bytes).1 (sym fine ∙ is_valid) in
+    let it = text-run [] bytes (sym is_waiting ∙ is-nil waiting ended) no_mistake in
+    let same : text.characters ≡ it.0 = has ∙ ap kept it.1.2 ∙ kept-map it.0 in
+    (subst AreScalars (sym same) it.1.0, it.1.1 ∙ ap encode_all (sym same))
+
+pub read-invalid : (bytes waiting : List ℕ) (text : Text) → HasRead bytes waiting text
+    → (text.is_valid ≡ false) ⊎ (same_bytes waiting [] ≡ false)
+    → ¬ (IsUtf8 bytes)
+read-invalid bytes waiting text (is_waiting, has, fine) mistake (characters, scalars, is) =
+    let does : run [] bytes ≡ ([], map some characters) = ap (run []) is ∙ run-text characters scalars in
+    let is_valid : text.is_valid ≡ true = fine ∙ ap (λ it. all it.1) does ∙ all-map characters in
+    let ended : same_bytes waiting [] ≡ true = ap (λ it. same_bytes it []) (is_waiting ∙ ap (λ it. it.0) does) in
+    elim mistake [ inl not ↦ absurd (cc only (not, is_valid)) | inr not ↦ absurd (cc only (not, ended)) ]

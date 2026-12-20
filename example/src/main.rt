@@ -1,0 +1,89 @@
+// Copyright 2026 The utf8parse-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reads a text that comes in pieces, and proves what that gives.
+
+#![targets("x86_64-linux")]
+
+use utf8parse::{Parser, Receiver};
+
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+
+/// Keeps the characters, and whether there was a mistake.
+#[derive(Drop)]
+struct Text {
+    characters: Vec<char>,
+    is_valid: bool,
+}
+
+/// `told` says what both calls do, as one function of `Some c` or `None`.
+impl Receiver for Text {
+    ghost told = {
+        λ old event new.
+          (new.characters ≡ old.characters ++ specs.characters_of event)
+          × (new.is_valid ≡ (old.is_valid && specs.is_character event))
+    };
+
+    #[total]
+    fn codepoint(&mut self, c: char) {
+        self.characters.push(c);
+    }
+
+    #[total]
+    fn invalid_sequence(&mut self) {
+        self.is_valid = false;
+    }
+}
+
+/// The characters of a text in UTF-8 that comes in pieces, wherever they were cut, or `None` if it isn't UTF-8.
+#[total]
+fn read(pieces: &[Vec<u8>]) -> Option<Vec<char>>
+    ensures valid {
+      (characters : List ℕ) → result ≡ Some characters → specs.Holds characters (specs.joined pieces.now)
+    }
+    ensures invalid { result ≡ None → ¬ (IsUtf8 (specs.joined pieces.now)) }
+{
+    let mut parser = Parser::new();
+    let mut text = Text { characters: Vec::new(), is_valid: true };
+    for piece in pieces {
+        parser.advance_slice(&mut text, piece);
+    }
+    if text.is_valid && parser == Parser::new() { Some(text.characters) } else { None }
+}
+
+/// Prints what a parser says of each byte.
+#[derive(Drop)]
+struct Printer {
+    calls: String,
+}
+
+impl Receiver for Printer {
+    fn codepoint(&mut self, c: char) {
+        self.calls.push(' ');
+        self.calls.push(c);
+    }
+
+    fn invalid_sequence(&mut self) {
+        self.calls.push_str(" (invalid)");
+    }
+}
+
+#[unconfined]
+fn main() {
+    // The euro sign is cut after its first byte.
+    match read(&[b"5 \xe2".to_vec(), b"\x82\xac".to_vec()]) {
+        Some(text) => assert!(text.as_slice() == &['5', ' ', '€']),
+        None => panic!("not UTF-8"),
+    }
+    assert!(read(&[b"5 \xe2".to_vec(), b"\x82".to_vec()]).is_none());
+
+    // The `A` can't go on the character that C2 starts, and is lost with it.
+    for bytes in [&b"caf\xc3\xa9"[..], b"\xc2AB", b"\xed\xa0\x80"] {
+        let mut parser = Parser::new();
+        let mut printer = Printer { calls: String::new() };
+        for &byte in bytes {
+            parser.advance(&mut printer, byte);
+        }
+        println!("{:02x?}:{}", bytes, printer.calls);
+    }
+}

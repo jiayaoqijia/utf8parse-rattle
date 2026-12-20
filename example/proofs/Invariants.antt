@@ -1,0 +1,20 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.example.crate.given {𝓁} use read-given
+from Rattle.example.crate.proofs.Pieces use HasRead
+from Rattle.example.specs use joined
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub read : read-given
+read = record {
+  loop-piece = λ now.
+    (done : List ℕ)
+    × (done ++ joined now.piece-iterator ≡ joined now.pieces.now)
+    × HasRead done now.parser now.text;
+}

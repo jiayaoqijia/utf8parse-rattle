@@ -1,0 +1,57 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How a parser's two numbers stand for the bytes that wait. Nobody else needs this: other crates see just
+-- those bytes.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use IsScalar, encode, last_bits
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.utf8parse.specs.Steps use step
+from native.Bool use eqb, ltb
+from native.List use take
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+-- A state's number is where its six bits are in a row of `ROWS`.
+abbrev pub waiting : (point state : ℕ) → List ℕ
+waiting point state =
+    cond (eqb state 0) []
+      (cond (eqb state 6)
+        (cond (ltb point 0x20) [ 0xc0 + point ]
+          (cond (ltb point 0x400) [ 0xe0 + point / 0x40, last_bits point ]
+            [ 0xf0 + point / 0x1000, last_bits (point / 0x40), last_bits point ]))
+        (cond (eqb state 12)
+          (cond (ltb point 0x10) [ 0xe0 + point ] [ 0xf0 + point / 0x40, last_bits point ])
+          (cond (eqb state 24) [ 0xe0 ] (cond (eqb state 30) [ 0xed ] [ 0xf0 + point ]))))
+
+-- The bits so far fit the state.
+abbrev pub IsState : (point state : ℕ) → Type 0
+IsState point state =
+    ((state ≡ 0) × (point ≡ 0))
+    ⊎ ((state ≡ 6) × 2 ≤ point × point < 0x360)
+    ⊎ ((state ≡ 6) × 0x380 ≤ point × point < 0x4400)
+    ⊎ ((state ≡ 12) × 1 ≤ point × point < 0xd)
+    ⊎ ((state ≡ 12) × 0xe ≤ point × point < 0x110)
+    ⊎ ((state ≡ 18) × 1 ≤ point × point < 4)
+    ⊎ ((state ≡ 24) × (point ≡ 0))
+    ⊎ ((state ≡ 30) × (point ≡ 0xd))
+    ⊎ ((state ≡ 36) × (point ≡ 0))
+    ⊎ ((state ≡ 42) × (point ≡ 4))
+
+-- What a byte does, if these are the character's bits with it, and this the next state
+abbrev pub Moves : (point state byte bits then : ℕ) → Type 0
+Moves point state byte bits then =
+    ((then ≡ 0) × IsScalar bits × (step (waiting point state) byte ≡ ([], [ some bits ])))
+    ⊎ ((then ≡ 48) × (step (waiting point state) byte ≡ ([], [ none ])))
+    ⊎ ((then ≢ 0) × (then ≢ 48) × IsState bits then × (step (waiting point state) byte ≡ (waiting bits then, [])))
+
+-- These bytes start with this character, which has `count` of them. With 0, nothing is said.
+abbrev pub IsFirstOf : (bytes : List ℕ) (c count : ℕ) → Type 0
+IsFirstOf bytes c count = (count ≡ 0) ⊎ (1 ≤ count × count ≤ 4 × IsScalar c × (take count bytes ≡ encode c))
+
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes = text_eq

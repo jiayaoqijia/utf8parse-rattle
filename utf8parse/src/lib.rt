@@ -1,0 +1,126 @@
+// Copyright 2026 The utf8parse-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! UTF-8, read byte by byte, after the Rust crate `utf8parse` 0.2.2.
+//!
+//! A `Parser` takes one byte after another and calls its `Receiver` for each character and each mistake.
+//! `specs/Table.antt` has the table of the Unicode standard that says what a character is, and
+//! `specs/Steps.antt` says what each byte does.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod rows;
+mod slice;
+
+use rows::{AFTER_E0, AFTER_ED, AFTER_F0, AFTER_F4, INVALID, ONE_LEFT, ROWS, START, THREE_LEFT, TWO_LEFT};
+use std::marker::Model;
+
+/// What a parser tells about the bytes that it gets.
+pub trait Receiver {
+    /// How a call changes the receiver: its value before, what it is told, and its value after. `Some c` is a
+    /// call of `codepoint(c)`, and `None` is one of `invalid_sequence()`.
+    ghost told: { Self → Option ℕ → Self → Type 0 } = { λ _ _ _. ⊤ };
+
+    /// Called with each character.
+    fn codepoint(&mut self, c: char)
+        ensures { told self.old (Some c) self.new };
+
+    /// Called when a byte can't go on a character, or start one.
+    fn invalid_sequence(&mut self)
+        ensures { told self.old None self.new };
+}
+
+/// A parser of UTF-8. In contracts it is the list of the bytes that wait for the rest of their character.
+#[derive(Debug, Drop)]
+pub struct Parser {
+    point: u32,
+    state: u8,
+    ghost is_state: { specs.IsState point state },
+}
+
+impl Model for Parser {
+    ghost Value = { List ℕ };
+    ghost Parser = { λ point state. specs.waiting point state };
+}
+
+impl Parser {
+    /// A parser for which no byte waits.
+    #[inline]
+    pub const fn new() -> Parser
+        ensures { result ≡ [] }
+    {
+        Parser { point: 0, state: START }
+    }
+
+    /// Reads one byte. The receiver gets at most one call.
+    #[inline]
+    pub fn advance<R: Receiver>(&mut self, receiver: &mut R, byte: u8)
+        ensures { self.new ≡ (specs.step self.old byte).0 }
+        ensures told { specs.Told R-Receiver.told (specs.step self.old byte).1 receiver.old receiver.new }
+    {
+        let (before, state) = (self.point, self.state);
+        let row = ROWS[byte as usize];
+        if state == START {
+            if byte < 0x80 {
+                receiver.codepoint(byte as char);
+                return;
+            }
+            // The compiler makes faster code if `next` comes first.
+            let next = (row % 64) as u8;
+            let point = (row >> 56) as u32;
+            prove! { specs.Moves before state byte point next };
+            if next == INVALID {
+                receiver.invalid_sequence();
+            } else {
+                *self = Parser { point, state: next };
+            }
+            return;
+        }
+        let next = ((row >> state as u32) % 64) as u8;
+        let point = before * 64 + (byte % 64) as u32;
+        prove! { specs.Moves before state byte point next };
+        prove! { next ≢ 48 → ((state ≡ 6) ↔ (next ≡ 0)) };
+        if next == INVALID {
+            *self = Parser { point: 0, state: START };
+            receiver.invalid_sequence();
+        } else if state == ONE_LEFT {
+            // `next == START` would be the same, and is known later.
+            *self = Parser { point: 0, state: START };
+            receiver.codepoint(unsafe { char::from_u32_unchecked(point) });
+        } else {
+            *self = Parser { point, state: next };
+        }
+    }
+}
+
+impl Default for Parser {
+    ghost is_default = { λ it. it ≡ [] };
+
+    #[inline]
+    fn default() -> Parser {
+        Parser::new()
+    }
+}
+
+impl Clone for Parser {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> Parser {
+        Parser { point: self.point, state: self.state }
+    }
+}
+
+/// Two parsers are equal if the same bytes wait.
+impl PartialEq for Parser {
+    ghost eq = { specs.same_bytes };
+
+    #[inline]
+    fn eq(&self, other: &Parser) -> bool {
+        self.point == other.point && self.state == other.state
+    }
+}
+
+impl Eq for Parser {}

@@ -1,0 +1,121 @@
+// Copyright 2026 The utf8parse-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Many bytes at once. The Rust crate has no such function.
+
+use crate::rows::START;
+use crate::{Parser, Receiver};
+use std::simd::prelude::*;
+
+ghost { from native.List use get_elem? };
+
+/// How many bytes are read one by one after a mistake, before whole characters are looked for again.
+const CAREFUL: usize = 256;
+
+impl Parser {
+    /// Does what `advance` does with each byte, in order, and is faster where the bytes are whole characters.
+    pub fn advance_slice<R: Receiver>(&mut self, receiver: &mut R, bytes: &[u8])
+        ensures { self.new ≡ (specs.run self.old bytes.now).0 }
+        ensures told { specs.Told R-Receiver.told (specs.run self.old bytes.now).1 receiver.old receiver.new }
+    {
+        let mut parser = Parser { point: self.point, state: self.state };
+        let mut i = 0;
+        'bytes: while i < bytes.len() {
+            if parser.state == START {
+                i += characters(receiver, bytes.split_at(i).1);
+            }
+            let stop = if bytes.len() - i > CAREFUL { i + CAREFUL } else { bytes.len() };
+            'each: while i < stop || i < bytes.len() && parser.state != START {
+                parser.advance(receiver, bytes[i]);
+                i += 1;
+            }
+        }
+        *self = parser;
+    }
+}
+
+/// Tells the receiver the whole characters that the bytes start with, for as long as there are 16 bytes to look at,
+/// and returns how many bytes those have.
+fn characters<R: Receiver>(receiver: &mut R, bytes: &[u8]) -> usize
+    ensures fits { result ≤ length bytes.now }
+    ensures whole { (specs.run [] (take result bytes.now)).0 ≡ [] }
+    ensures told { specs.Told R-Receiver.told (specs.run [] (take result bytes.now)).1 receiver.old receiver.new }
+{
+    let mut i = 0;
+    'blocks: while bytes.len() - i >= 16 {
+        if starts_ascii(bytes.split_at(i).1) {
+            let mut k = 0;
+            // The count is fixed, so that the compiler can do several at once.
+            'ascii: while k < 16 {
+                receiver.codepoint(bytes[i + k] as char);
+                k += 1;
+            }
+            i += 16;
+        } else {
+            // Four characters have 16 bytes at most.
+            let mut left = 4_u32;
+            'four: while left > 0 {
+                let (point, len) = first(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]);
+                if len == 0 {
+                    return i;
+                }
+                receiver.codepoint(unsafe { char::from_u32_unchecked(point) });
+                i += len;
+                left -= 1;
+            }
+        }
+    }
+    i
+}
+
+/// Whether the first 16 bytes are ASCII.
+#[inline]
+fn starts_ascii(bytes: &[u8]) -> bool
+    requires { 16 ≤ length bytes.now }
+    ensures { result ≡ true → (i byte : ℕ) → i < 16 → get_elem? bytes.now i ≡ Some byte → byte < 0x80 }
+{
+    !u8x16::from_slice(bytes).simd_ge(u8x16::splat(0x80)).any()
+}
+
+/// The character that four bytes start with, and how many of them it has. That is 0 if they don't start with one.
+#[inline]
+fn first(a: u8, b: u8, c: u8, d: u8) -> (u32, usize)
+    ensures { specs.IsFirstOf [ a, b, c, d ] result.0 result.1 }
+{
+    if a < 0x80 {
+        return (a as u32, 1);
+    }
+    if a < 0xe0 {
+        if a >= 0xc2 && is_tail(b) {
+            return ((a % 32) as u32 * 64 + (b % 64) as u32, 2);
+        }
+        return (0, 0);
+    }
+    if !is_tail(b) || !is_tail(c) {
+        return (0, 0);
+    }
+    let low = (b % 64) as u32 * 64 + (c % 64) as u32;
+    if a < 0xf0 {
+        let point = (a % 16) as u32 * 0x1000 + low;
+        // The surrogates are those with 27 above the lowest 11 bits.
+        if point >= 0x800 && point / 0x800 != 27 {
+            return (point, 3);
+        }
+        return (0, 0);
+    }
+    if a < 0xf5 && is_tail(d) {
+        let point = (a % 8) as u32 * 0x4_0000 + low * 64 + (d % 64) as u32;
+        if point >= 0x1_0000 && point < 0x11_0000 {
+            return (point, 4);
+        }
+    }
+    (0, 0)
+}
+
+/// Whether a byte can be in a character, but not as the first.
+#[inline]
+fn is_tail(byte: u8) -> bool
+    ensures { (result ≡ true) ↔ (0x80 ≤ byte × byte < 0xc0) }
+{
+    byte / 64 == 2
+}

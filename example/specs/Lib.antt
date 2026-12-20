@@ -1,0 +1,25 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub characters_of : Option ℕ → List ℕ
+characters_of (some c) = [ c ]
+characters_of none = []
+
+abbrev pub is_character : Option ℕ → Bool
+is_character (some _) = true
+is_character none = false
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (piece ∷ pieces) = piece ++ joined pieces
+
+-- These characters make these bytes.
+abbrev pub Holds : (characters bytes : List ℕ) → Type 0
+Holds characters bytes = AreScalars characters × (bytes ≡ encode_all characters)

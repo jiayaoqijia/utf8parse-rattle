@@ -1,0 +1,63 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which bytes are a character in UTF-8, as table 3-7 of the Unicode standard has it. The same rows are the
+-- grammar in section 4 of RFC 3629. A byte and a character are numbers.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from native.Bool use leb
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+-- The least and the greatest byte.
+abbrev pub Range : Type 0
+Range = ℕ × ℕ
+
+abbrev pub tail : Range
+tail = (0x80, 0xbf)
+
+abbrev pub table : List (List Range)
+table = [
+    [ (0x00, 0x7f) ],
+    [ (0xc2, 0xdf), tail ],
+    [ (0xe0, 0xe0), (0xa0, 0xbf), tail ],
+    [ (0xe1, 0xec), tail, tail ],
+    [ (0xed, 0xed), (0x80, 0x9f), tail ],
+    [ (0xee, 0xef), tail, tail ],
+    [ (0xf0, 0xf0), (0x90, 0xbf), tail, tail ],
+    [ (0xf1, 0xf3), tail, tail, tail ],
+    [ (0xf4, 0xf4), (0x80, 0x8f), tail, tail ]
+  ]
+
+-- Bytes are a whole character, or only the start of one, or neither.
+pub data Fit : Type 0 where
+  Whole : Fit
+  Start : Fit
+  Neither : Fit
+
+abbrev pub fit_row : List Range → List ℕ → Fit
+fit_row [] [] = Whole
+fit_row [] (_ ∷ _) = Neither
+fit_row (_ ∷ _) [] = Start
+fit_row (range ∷ ranges) (byte ∷ bytes) =
+    cond (leb range.0 byte && leb byte range.1) (fit_row ranges bytes) Neither
+
+abbrev pub or_else : Fit → Fit → Fit
+or_else Whole _ = Whole
+or_else Start _ = Start
+or_else Neither other = other
+
+abbrev pub fit_rows : List (List Range) → List ℕ → Fit
+fit_rows [] _ = Neither
+fit_rows (row ∷ rows) bytes = or_else (fit_row row bytes) (fit_rows rows bytes)
+
+abbrev pub fit : List ℕ → Fit
+fit = fit_rows table
+
+-- The character that a whole one's bytes stand for, as table 3-6 has it.
+abbrev pub code : List ℕ → ℕ
+code [ a ] = a
+code [ a, b ] = (a - 0xc0) * 0x40 + (b - 0x80)
+code [ a, b, c ] = (a - 0xe0) * 0x1000 + (b - 0x80) * 0x40 + (c - 0x80)
+code [ a, b, c, d ] = (a - 0xf0) * 0x4_0000 + (b - 0x80) * 0x1000 + (c - 0x80) * 0x40 + (d - 0x80)
+code _ = 0

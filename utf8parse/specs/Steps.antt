@@ -1,0 +1,41 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the parser does with each byte.
+
+from Prim.Native.Nat use ℕ
+from Rattle.utf8parse.specs.Table use Fit, Neither, Start, Whole, code, fit
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What the receiver is told: `Some c` is `codepoint(c)`, and `None` is `invalid_sequence()`.
+abbrev pub Event : Type 0
+Event = Option ℕ
+
+-- The bytes that wait for the rest of their character, and the calls of the receiver, in order.
+abbrev pub Outcome : Type 0
+Outcome = List ℕ × List Event
+
+abbrev pub judge : Fit → List ℕ → Outcome
+judge Whole bytes = ([], [ some (code bytes) ])
+judge Start bytes = (bytes, [])
+judge Neither _ = ([], [ none ])
+
+-- One more byte. If it can't go on the character, both are dropped, and the next byte is read afresh.
+abbrev pub step : (pending : List ℕ) (byte : ℕ) → Outcome
+step pending byte = judge (fit (pending ++ [ byte ])) (pending ++ [ byte ])
+
+abbrev pub after : List Event → Outcome → Outcome
+after events later = (later.0, events ++ later.1)
+
+-- One byte after another.
+abbrev pub run : (pending bytes : List ℕ) → Outcome
+run pending [] = (pending, [])
+run pending (byte ∷ rest) = after (step pending byte).1 (run (step pending byte).0 rest)
+
+-- A receiver got exactly these calls, in this order, and nothing else happened to it. `told` is what one
+-- call does.
+abbrev pub Told : {R : Type 0} → (told : R → Event → R → Type 0) → List Event → (before now : R) → Type 0
+Told _ [] before now = now ≡ before
+Told {R} told (event ∷ events) before now = (next : R) × told before event next × Told told events next now

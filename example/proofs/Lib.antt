@@ -1,0 +1,71 @@
+-- Copyright 2026 The utf8parse-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Pieces
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.example.crate.needs use
+    read-loop-piece-preserved-goal, read-returns-clause-invalid-goal, read-returns-clause-valid-goal
+from Rattle.example.crate.proofs.Pieces use read-invalid, read-piece, read-valid
+from Rattle.example.specs use Holds, joined
+from Rattle.utf8parse.specs use same_bytes
+from std.Bool use true
+from std.List use append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, append-nil)
+
+pub read-loop-piece-preserved {𝓁} : read-loop-piece-preserved-goal {𝓁}
+read-loop-piece-preserved known =
+    let done = known.loop-piece.invariant.0 in
+    let piece = known.deref.result.now in
+    let left : known.loop-piece.piece-iterator ≡ piece ∷ known.borrow-next.new =
+      grind_qf only (known.next.ensures.value, known.in-Some.is, known.deref.ensures.value) in
+    (done ++ piece,
+      append_assoc done piece (joined known.borrow-next.new)
+        ∙ ap (λ it. done ++ joined it) (sym left)
+        ∙ known.loop-piece.invariant.1,
+      read-piece done piece known.loop-piece.parser known.borrow-advance_slice-2.new known.loop-piece.text
+        known.borrow-advance_slice.new known.loop-piece.invariant.2 known.advance_slice.ensures.value
+        known.advance_slice.ensures.told)
+
+pub read-returns-clause-valid {𝓁} : read-returns-clause-valid-goal {𝓁}
+read-returns-clause-valid known characters is =
+    let all = known.loop-piece.invariant.0 in
+    let left : known.loop-piece.piece-iterator ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    let same : all ≡ joined known.args.pieces.now =
+      sym (append-nil all) ∙ ap (λ it. all ++ joined it) (sym left) ∙ known.loop-piece.invariant.1 in
+    elim known.after-if-is_valid.branch [
+      inl way ↦
+        let is_text : known.loop-piece.text.characters ≡ characters = grind_qf only (way.value-is, is) in
+        let ended : same_bytes known.loop-piece.parser [] ≡ true =
+          ap (λ it. same_bytes known.loop-piece.parser it) (sym way.new-then-is_valid.ensures.value)
+          ∙ sym way.eq.ensures.value ∙ way.if-eq.is in
+        subst (λ it. Holds it (joined known.args.pieces.now)) is_text
+          (subst (Holds known.loop-piece.text.characters) same
+            (read-valid all known.loop-piece.parser known.loop-piece.text known.loop-piece.invariant.2
+              way.if-is_valid.is ended))
+      | inr way ↦ absurd (cc only (way.value-is, is)) ]
+
+pub read-returns-clause-invalid {𝓁} : read-returns-clause-invalid-goal {𝓁}
+read-returns-clause-invalid known is =
+    let all = known.loop-piece.invariant.0 in
+    let left : known.loop-piece.piece-iterator ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    let same : all ≡ joined known.args.pieces.now =
+      sym (append-nil all) ∙ ap (λ it. all ++ joined it) (sym left) ∙ known.loop-piece.invariant.1 in
+    let wrong = read-invalid all known.loop-piece.parser known.loop-piece.text known.loop-piece.invariant.2 in
+    elim known.after-if-is_valid.branch [
+      inl way ↦ absurd (cc only (way.value-is, is))
+      | inr way ↦
+        subst (λ it. ¬ (IsUtf8 it)) same
+          (elim way.not-then-is_valid.branch [
+            inl how ↦ wrong (inl how.if-is_valid.is)
+            | inr how ↦
+              wrong (inr
+                (ap (λ it. same_bytes known.loop-piece.parser it) (sym how.new-then-is_valid.ensures.value)
+                  ∙ sym how.eq.ensures.value ∙ how.if-eq.is)) ]) ]

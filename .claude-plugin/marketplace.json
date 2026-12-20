@@ -1,0 +1,15 @@
+{
+  "name": "utf8parse-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use utf8parse-rattle, a proved UTF-8 parser for Rattle: one byte at a time or whole slices, the exact characters, and exactly what happens after a broken one.",
+  "plugins": [
+    {
+      "name": "utf8parse-rattle",
+      "source": "./",
+      "description": "Use utf8parse-rattle, a proved UTF-8 parser for Rattle: one byte at a time or whole slices, the exact characters, and exactly what happens after a broken one."
+    }
+  ]
+}
